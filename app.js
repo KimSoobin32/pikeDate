@@ -279,6 +279,11 @@
       : [];
     const existingIdx = participants.findIndex((p) => p.name === name);
     const isEdit = existingIdx >= 0;
+    const maxTarget = Number(latest.target ?? state.target);
+    if (!isEdit && maxTarget < 6 && participants.length >= maxTarget) {
+      showToast(`목표 인원(${maxTarget}명)이 모두 참여했어요! 기존 이름 수정만 가능합니다`);
+      return { ok: false, isEdit: false };
+    }
     if (isEdit) {
       participants[existingIdx] = { name, slots, memo };
     } else {
@@ -915,7 +920,12 @@
       });
     }
 
-    el.btnAddMySchedule.textContent = '+ 내 일정 추가하기';
+    const maxTarget = state.target;
+    const isFull = maxTarget < 6 && count >= maxTarget;
+    el.btnAddMySchedule.textContent = isFull
+      ? '참여 마감 (내 이름 눌러 수정)'
+      : '+ 내 일정 추가하기';
+    el.btnAddMySchedule.disabled = isFull;
 
     const stats = computeSlotStats();
     const tops = count > 0 ? computeTopBlocks(stats) : [];
