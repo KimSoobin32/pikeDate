@@ -87,6 +87,9 @@
     targetGroup: document.getElementById('targetGroup'),
     targetHint: document.getElementById('targetHint'),
     selectedDateCount: document.getElementById('selectedDateCount'),
+    btnPrevMonth: document.getElementById('btnPrevMonth'),
+    btnNextMonth: document.getElementById('btnNextMonth'),
+    calMonthTitle: document.getElementById('calMonthTitle'),
     calendarGrid: document.getElementById('calendarGrid'),
     timeToggle: document.getElementById('timeToggle'),
     timePanel: document.getElementById('timePanel'),
@@ -557,12 +560,25 @@
     el.timeRangeSummary.textContent = `${formatHour(state.startHour)} ~ ${formatHour(state.endHour)} (1시간 단위)`;
   }
 
-  // [1. 방 만들기] 2주 달력 렌더링
+  // 달력 현재 표시 연/월
+  const todayInit = new Date();
+  let calYear = todayInit.getFullYear();
+  let calMonth = todayInit.getMonth(); // 0-11
+
+  // [1. 방 만들기] 월별 달력 렌더링 (오늘 이후 자유 선택, 최대 5일)
   function renderCalendar() {
     el.calendarGrid.innerHTML = '';
     const today = new Date();
     today.setHours(0, 0, 0, 0);
-    const startDow = today.getDay();
+
+    el.calMonthTitle.textContent = `${calYear}년 ${calMonth + 1}월`;
+    const isCurrentMonth =
+      calYear === today.getFullYear() && calMonth === today.getMonth();
+    el.btnPrevMonth.disabled = isCurrentMonth;
+
+    const firstDay = new Date(calYear, calMonth, 1);
+    const startDow = firstDay.getDay();
+    const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
 
     for (let i = 0; i < startDow; i++) {
       const empty = document.createElement('div');
@@ -570,55 +586,80 @@
       el.calendarGrid.appendChild(empty);
     }
 
-    for (let i = 0; i < 14; i++) {
-      const d = new Date(today);
-      d.setDate(today.getDate() + i);
+    for (let day = 1; day <= daysInMonth; day++) {
+      const d = new Date(calYear, calMonth, day);
+      d.setHours(0, 0, 0, 0);
       const dateStr = toDateStr(d);
       const dow = d.getDay();
+      const isPast = d.getTime() < today.getTime();
+      const isToday = d.getTime() === today.getTime();
+
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'cal-day';
-      if (dow === 0) btn.classList.add('sun');
-      if (dow === 6) btn.classList.add('sat');
-      if (state.dates.includes(dateStr)) btn.classList.add('selected');
+      if (isPast) {
+        btn.classList.add('past');
+        btn.disabled = true;
+      } else {
+        if (dow === 0) btn.classList.add('sun');
+        if (dow === 6) btn.classList.add('sat');
+        if (state.dates.includes(dateStr)) btn.classList.add('selected');
+      }
 
       const numSpan = document.createElement('span');
-      numSpan.textContent = d.getDate();
+      numSpan.textContent = day;
       btn.appendChild(numSpan);
 
-      if (i === 0) {
+      if (isToday) {
         const tag = document.createElement('span');
         tag.className = 'cal-today-tag';
         tag.textContent = '오늘';
         btn.appendChild(tag);
-      } else if (d.getDate() === 1) {
-        const tag = document.createElement('span');
-        tag.className = 'cal-month-tag';
-        tag.textContent = `${d.getMonth() + 1}월`;
-        btn.appendChild(tag);
       }
 
-      btn.addEventListener('click', () => {
-        const idx = state.dates.indexOf(dateStr);
-        if (idx >= 0) {
-          state.dates.splice(idx, 1);
-        } else {
-          if (state.dates.length >= 5) {
-            showToast('최대 5일까지 선택할 수 있어요');
-            return;
+      if (!isPast) {
+        btn.addEventListener('click', () => {
+          const idx = state.dates.indexOf(dateStr);
+          if (idx >= 0) {
+            state.dates.splice(idx, 1);
+          } else {
+            if (state.dates.length >= 5) {
+              showToast('최대 5일까지 선택할 수 있어요');
+              return;
+            }
+            state.dates.push(dateStr);
+            state.dates.sort();
           }
-          state.dates.push(dateStr);
-          state.dates.sort();
-        }
-        el.selectedDateCount.textContent = state.dates.length;
-        renderCalendar();
-      });
+          el.selectedDateCount.textContent = state.dates.length;
+          renderCalendar();
+        });
+      }
 
       el.calendarGrid.appendChild(btn);
     }
 
     el.selectedDateCount.textContent = state.dates.length;
   }
+
+  el.btnPrevMonth.addEventListener('click', () => {
+    const today = new Date();
+    if (calYear === today.getFullYear() && calMonth === today.getMonth()) return;
+    calMonth -= 1;
+    if (calMonth < 0) {
+      calMonth = 11;
+      calYear -= 1;
+    }
+    renderCalendar();
+  });
+
+  el.btnNextMonth.addEventListener('click', () => {
+    calMonth += 1;
+    if (calMonth > 11) {
+      calMonth = 0;
+      calYear += 1;
+    }
+    renderCalendar();
+  });
 
   // [2. 내 일정 체크] 기본 전체 가능(O)으로 채우기
   function initDraftSlots() {
