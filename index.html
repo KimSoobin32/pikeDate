@@ -39,8 +39,16 @@
       <button type="button" class="header-action danger hidden" id="btnDeleteMyVote">내 응답 삭제</button>
     </header>
 
+    <!-- 로딩 화면 (공유 링크 진입 시 깜빡임 방지) -->
+    <main class="view" id="viewLoading">
+      <div class="loading-box">
+        <div class="loading-spinner"></div>
+        <p class="loading-text">모임 일정을 불러오는 중...</p>
+      </div>
+    </main>
+
     <!-- [1. 방 만들기 화면] -->
-    <main class="view active" id="viewCreate">
+    <main class="view" id="viewCreate">
       <section class="hero">
         <p class="hero-eyebrow">안 되는 시간만 쓱 지우세요</p>
         <h2 class="hero-title">모임 일정을<br />3초 만에 맞춰보세요</h2>

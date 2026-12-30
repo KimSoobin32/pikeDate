@@ -78,6 +78,7 @@
     btnNewRoom: document.getElementById('btnNewRoom'),
     btnDeleteMyVote: document.getElementById('btnDeleteMyVote'),
 
+    viewLoading: document.getElementById('viewLoading'),
     viewCreate: document.getElementById('viewCreate'),
     viewVote: document.getElementById('viewVote'),
     viewResult: document.getElementById('viewResult'),
@@ -479,11 +480,18 @@
   // 뷰 전환
   function setView(viewName, editName = null) {
     state.view = viewName;
+    el.viewLoading.classList.toggle('active', viewName === 'loading');
     el.viewCreate.classList.toggle('active', viewName === 'create');
     el.viewVote.classList.toggle('active', viewName === 'vote');
     el.viewResult.classList.toggle('active', viewName === 'result');
 
-    if (viewName === 'create') {
+    if (viewName === 'loading') {
+      el.btnBack.classList.add('hidden');
+      el.btnNewRoom.classList.add('hidden');
+      el.btnDeleteMyVote.classList.add('hidden');
+      el.headerBadge.classList.remove('hidden');
+      el.headerTitle.textContent = '일정 매칭기';
+    } else if (viewName === 'create') {
       el.btnBack.classList.add('hidden');
       el.btnNewRoom.classList.add('hidden');
       el.btnDeleteMyVote.classList.add('hidden');
@@ -1286,6 +1294,7 @@
     const params = new URLSearchParams(window.location.search);
     const roomId = params.get('id');
     if (roomId) {
+      setView('loading');
       const restored = await loadRoomFromDB(roomId);
       if (restored) {
         state = { ...state, ...restored };
