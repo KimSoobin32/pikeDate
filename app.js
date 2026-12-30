@@ -87,6 +87,7 @@
     targetGroup: document.getElementById('targetGroup'),
     targetHint: document.getElementById('targetHint'),
     selectedDateCount: document.getElementById('selectedDateCount'),
+    btnResetDates: document.getElementById('btnResetDates'),
     btnPrevMonth: document.getElementById('btnPrevMonth'),
     btnNextMonth: document.getElementById('btnNextMonth'),
     calMonthTitle: document.getElementById('calMonthTitle'),
@@ -242,7 +243,7 @@
       roomId: row.id,
       title: String(d.title || '우리 모임'),
       target: Number(d.target || 4),
-      dates: Array.isArray(d.dates) ? d.dates.slice(0, 5).sort() : [],
+      dates: Array.isArray(d.dates) ? d.dates.sort() : [],
       startHour: Number(d.startHour ?? 10),
       endHour: Number(d.endHour ?? 22),
       deadline: d.deadline ? Number(d.deadline) : null,
@@ -618,21 +619,7 @@
       }
 
       if (!isPast) {
-        btn.addEventListener('click', () => {
-          const idx = state.dates.indexOf(dateStr);
-          if (idx >= 0) {
-            state.dates.splice(idx, 1);
-          } else {
-            if (state.dates.length >= 5) {
-              showToast('최대 5일까지 선택할 수 있어요');
-              return;
-            }
-            state.dates.push(dateStr);
-            state.dates.sort();
-          }
-          el.selectedDateCount.textContent = state.dates.length;
-          renderCalendar();
-        });
+        btn.dataset.date = dateStr;
       }
 
       el.calendarGrid.appendChild(btn);
@@ -640,6 +627,52 @@
 
     el.selectedDateCount.textContent = state.dates.length;
   }
+
+  // 달력 드래그 선택/해제
+  const calDrag = { active: false, selectMode: true };
+
+  function setDateSelected(dateStr, shouldSelect, btnEl) {
+    const idx = state.dates.indexOf(dateStr);
+    if (shouldSelect && idx < 0) {
+      state.dates.push(dateStr);
+      state.dates.sort();
+      if (btnEl) btnEl.classList.add('selected');
+      el.selectedDateCount.textContent = state.dates.length;
+    } else if (!shouldSelect && idx >= 0) {
+      state.dates.splice(idx, 1);
+      if (btnEl) btnEl.classList.remove('selected');
+      el.selectedDateCount.textContent = state.dates.length;
+    }
+  }
+
+  el.calendarGrid.addEventListener('pointerdown', (e) => {
+    const btn = e.target.closest('.cal-day[data-date]');
+    if (!btn) return;
+    e.preventDefault();
+    const dateStr = btn.dataset.date;
+    calDrag.active = true;
+    calDrag.selectMode = !state.dates.includes(dateStr);
+    setDateSelected(dateStr, calDrag.selectMode, btn);
+  });
+
+  window.addEventListener('pointermove', (e) => {
+    if (!calDrag.active) return;
+    const target = document.elementFromPoint(e.clientX, e.clientY);
+    if (!target) return;
+    const btn = target.closest('#calendarGrid .cal-day[data-date]');
+    if (!btn) return;
+    setDateSelected(btn.dataset.date, calDrag.selectMode, btn);
+  });
+
+  window.addEventListener('pointerup', () => { calDrag.active = false; });
+  window.addEventListener('pointercancel', () => { calDrag.active = false; });
+
+  el.btnResetDates.addEventListener('click', () => {
+    if (state.dates.length === 0) return;
+    state.dates = [];
+    renderCalendar();
+    showToast('선택한 날짜를 모두 초기화했어요');
+  });
 
   el.btnPrevMonth.addEventListener('click', () => {
     const today = new Date();

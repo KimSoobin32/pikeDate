@@ -83,9 +83,12 @@
       <div class="card">
         <div class="field-label-row">
           <span class="field-label">후보 날짜 선택</span>
-          <span class="field-count"><strong id="selectedDateCount">0</strong> / 5일</span>
+          <div class="date-header-actions">
+            <span class="field-count"><strong id="selectedDateCount">0</strong>일 선택</span>
+            <button type="button" class="btn-reset-dates" id="btnResetDates">선택 초기화</button>
+          </div>
         </div>
-        <p class="field-sub">원하는 날짜를 최대 5일까지 터치해 주세요.</p>
+        <p class="field-sub">원하는 날짜를 터치하거나 드래그해서 선택해 주세요.</p>
         <div class="calendar-nav">
           <button type="button" class="cal-nav-btn" id="btnPrevMonth" aria-label="이전 달">‹</button>
           <span class="cal-nav-title" id="calMonthTitle">2026년 12월</span>

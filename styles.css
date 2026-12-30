@@ -461,10 +461,35 @@ body {
 .calendar-weekdays .sun { color: #EF4444; }
 .calendar-weekdays .sat { color: #2563EB; }
 
+.date-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.btn-reset-dates {
+  border: 1px solid var(--border);
+  background: var(--surface-sub);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 4px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.btn-reset-dates:active {
+  background: var(--border);
+  color: var(--text);
+}
+
 .calendar-grid {
   display: grid;
   grid-template-columns: repeat(7, 1fr);
   gap: 6px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .cal-day {
