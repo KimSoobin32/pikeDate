@@ -39,9 +39,19 @@
     }
   }
 
+  // Supabase 설정 (gitignored 된 config.js에서 로드)
+  const APP_CONFIG = window.APP_CONFIG || {};
+  const SUPABASE_URL = APP_CONFIG.SUPABASE_URL || '';
+  const SUPABASE_ANON_KEY = APP_CONFIG.SUPABASE_ANON_KEY || '';
+  const supabaseClient =
+    window.supabase && SUPABASE_URL.startsWith('https://') && !SUPABASE_URL.includes('YOUR_PROJECT_ID')
+      ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
+      : null;
+
   // 앱 상태
   let state = {
     view: 'create', // 'create' | 'vote' | 'result'
+    roomId: null, // 6자리 랜덤 코드 (예: a8k2p9)
     title: '',
     target: 4,
     dates: [], // ['2026-12-30', ...]
@@ -164,92 +174,174 @@
     return day === 0 || day === 6;
   }
 
-  // 3진수(0,1,2) 문자열 <-> 36진수 압축 (BigInt로 정밀도 손실 방지)
-  function ternaryToBase36(ternary) {
-    if (!ternary) return '0';
-    let value = 0n;
-    for (let i = 0; i < ternary.length; i++) {
-      const d = BigInt(ternary.charCodeAt(i) - 48); // '0','1','2' -> 0n,1n,2n
-      value = value * 3n + d;
+  // 6자리 랜덤 영문/숫자 ID 생성 (예: a8k2p9)
+  function generateRoomId() {
+    const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
+    let id = '';
+    const arr = new Uint8Array(6);
+    crypto.getRandomValues(arr);
+    for (let i = 0; i < 6; i++) {
+      id += chars[arr[i] % chars.length];
     }
-    return value.toString(36);
+    return id;
   }
 
-  function base36ToTernary(b36, expectedLen) {
-    let value = 0n;
-    const str = (b36 || '0').toLowerCase();
-    for (let i = 0; i < str.length; i++) {
-      const code = str.charCodeAt(i);
-      const digit = code >= 48 && code <= 57 ? BigInt(code - 48) : BigInt(code - 87); // 0-9, a-z
-      value = value * 36n + digit;
+  function buildRoomPayload() {
+    return {
+      title: state.title,
+      target: state.target,
+      dates: state.dates,
+      startHour: state.startHour,
+      endHour: state.endHour,
+      deadline: state.deadline,
+      deadlineLabel: state.deadlineLabel,
+      participants: state.participants,
+    };
+  }
+
+  async function createRoomInDB() {
+    if (!supabaseClient) {
+      showToast('app.js에 Supabase URL과 Anon Key를 입력해 주세요');
+      return false;
     }
-    return value.toString(3).padStart(expectedLen, '0');
+    const id = generateRoomId();
+    const { error } = await supabaseClient.from('rooms').insert({
+      id,
+      data: buildRoomPayload(),
+    });
+    if (error) {
+      console.error('Supabase insert error:', error);
+      showToast('방 생성에 실패했어요. 잠시 후 다시 시도해 주세요');
+      return false;
+    }
+    state.roomId = id;
+    syncUrl();
+    return true;
   }
 
-  function sanitizeToken(text) {
-    return String(text || '').replace(/[|,:]/g, ' ').trim();
-  }
-
-  // URL 직렬화: lz-string + 구분자(|, ,) 순수 문자열 + 3진수->36진수
-  // 포맷: 모임명|목표인원|시작시간|종료시간|날짜1,날짜2|이름1:압축된비트:메모1,...|마감분(선택)
-  function encodeShareData() {
-    const title = sanitizeToken(state.title || '우리 모임');
-    const datesPart = state.dates.join(',');
-    const participantsPart = state.participants
-      .map((p) => {
-        const cleanMemo = sanitizeToken(p.memo || '').slice(0, 20);
-        const base = `${sanitizeToken(p.name)}:${ternaryToBase36(p.slots)}`;
-        return cleanMemo ? `${base}:${cleanMemo}` : base;
-      })
-      .join(',');
-    const deadlinePart = state.deadline ? String(Math.floor(state.deadline / 60000)) : '';
-    const raw = deadlinePart
-      ? `${title}|${state.target}|${state.startHour}|${state.endHour}|${datesPart}|${participantsPart}|${deadlinePart}`
-      : `${title}|${state.target}|${state.startHour}|${state.endHour}|${datesPart}|${participantsPart}`;
-    return window.LZString.compressToEncodedURIComponent(raw);
-  }
-
-  function decodeShareData(token) {
-    try {
-      const raw = window.LZString.decompressFromEncodedURIComponent(token);
-      if (!raw) return null;
-      const parts = raw.split('|');
-      if (parts.length < 5) return null;
-
-      const [title, targetStr, startStr, endStr, datesPart, participantsPart = '', deadlinePart = ''] = parts;
-      const dates = datesPart ? datesPart.split(',').filter(Boolean).slice(0, 5).sort() : [];
-      if (dates.length === 0) return null;
-
-      const startHour = Number(startStr);
-      const endHour = Number(endStr);
-      const expectedLen = dates.length * Math.max(1, endHour - startHour);
-
-      const participants = participantsPart
-        ? participantsPart.split(',').filter(Boolean).map((entry) => {
-            const segs = entry.split(':');
-            const name = segs[0] || '';
-            const b36 = segs[1] || '0';
-            const memo = segs.slice(2).join(' ').slice(0, 20);
-            return { name, slots: base36ToTernary(b36, expectedLen), memo };
-          })
-        : [];
-
-      const deadlineMin = deadlinePart ? Number(deadlinePart) : NaN;
-      const deadline = Number.isFinite(deadlineMin) && deadlineMin > 0 ? deadlineMin * 60000 : null;
-
-      return {
-        title: title || '우리 모임',
-        target: Number(targetStr || 4),
-        dates,
-        startHour: Number.isFinite(startHour) ? startHour : 10,
-        endHour: Number.isFinite(endHour) ? endHour : 22,
-        deadline,
-        deadlineLabel: deadline ? formatDeadlineText(deadline) : '설정 안 함',
-        participants,
-      };
-    } catch {
+  async function loadRoomFromDB(roomId) {
+    if (!supabaseClient) {
+      showToast('app.js에 Supabase URL과 Anon Key를 입력해 주세요');
       return null;
     }
+    const { data: row, error } = await supabaseClient
+      .from('rooms')
+      .select('id, data')
+      .eq('id', roomId)
+      .single();
+
+    if (error || !row || !row.data) {
+      console.error('Supabase select error:', error);
+      return null;
+    }
+    const d = row.data;
+    return {
+      roomId: row.id,
+      title: String(d.title || '우리 모임'),
+      target: Number(d.target || 4),
+      dates: Array.isArray(d.dates) ? d.dates.slice(0, 5).sort() : [],
+      startHour: Number(d.startHour ?? 10),
+      endHour: Number(d.endHour ?? 22),
+      deadline: d.deadline ? Number(d.deadline) : null,
+      deadlineLabel: d.deadline
+        ? String(d.deadlineLabel || formatDeadlineText(Number(d.deadline)))
+        : '설정 안 함',
+      participants: Array.isArray(d.participants)
+        ? d.participants.map((p) => ({
+            name: String(p.name || ''),
+            slots: String(p.slots || ''),
+            memo: String(p.memo || '').slice(0, 20),
+          }))
+        : [],
+    };
+  }
+
+  async function upsertParticipantInDB(name, slots, memo) {
+    if (!supabaseClient || !state.roomId) {
+      showToast('app.js에 Supabase URL과 Anon Key를 입력해 주세요');
+      return { ok: false, isEdit: false };
+    }
+    const { data: row, error: fetchError } = await supabaseClient
+      .from('rooms')
+      .select('data')
+      .eq('id', state.roomId)
+      .single();
+
+    if (fetchError || !row) {
+      console.error('Supabase fetch error:', fetchError);
+      showToast('기존 방 데이터를 불러오지 못했어요');
+      return { ok: false, isEdit: false };
+    }
+
+    const latest = row.data || buildRoomPayload();
+    const participants = Array.isArray(latest.participants)
+      ? [...latest.participants]
+      : [];
+    const existingIdx = participants.findIndex((p) => p.name === name);
+    const isEdit = existingIdx >= 0;
+    if (isEdit) {
+      participants[existingIdx] = { name, slots, memo };
+    } else {
+      participants.push({ name, slots, memo });
+    }
+
+    const updatedData = { ...latest, participants };
+    const { error: updateError } = await supabaseClient
+      .from('rooms')
+      .update({ data: updatedData })
+      .eq('id', state.roomId);
+
+    if (updateError) {
+      console.error('Supabase update error:', updateError);
+      showToast('일정 저장에 실패했어요. 다시 시도해 주세요');
+      return { ok: false, isEdit: false };
+    }
+
+    state.participants = participants;
+    return { ok: true, isEdit };
+  }
+
+  async function deleteParticipantInDB(name) {
+    if (!supabaseClient || !state.roomId) {
+      showToast('app.js에 Supabase URL과 Anon Key를 입력해 주세요');
+      return false;
+    }
+    const { data: row, error: fetchError } = await supabaseClient
+      .from('rooms')
+      .select('data')
+      .eq('id', state.roomId)
+      .single();
+
+    if (fetchError || !row) {
+      console.error('Supabase fetch error:', fetchError);
+      showToast('기존 방 데이터를 불러오지 못했어요');
+      return false;
+    }
+
+    const latest = row.data || buildRoomPayload();
+    const participants = (
+      Array.isArray(latest.participants) ? latest.participants : []
+    ).filter((p) => p.name !== name);
+    const updatedData = { ...latest, participants };
+    const { error: updateError } = await supabaseClient
+      .from('rooms')
+      .update({ data: updatedData })
+      .eq('id', state.roomId);
+
+    if (updateError) {
+      console.error('Supabase delete update error:', updateError);
+      showToast('응답 삭제에 실패했어요. 다시 시도해 주세요');
+      return false;
+    }
+
+    state.participants = participants;
+    return true;
+  }
+
+  function syncUrl() {
+    if (!state.roomId) return;
+    const url = `${window.location.pathname}?id=${state.roomId}`;
+    window.history.replaceState(null, '', url);
   }
 
   function formatDeadlineText(ts) {
@@ -301,9 +393,8 @@
   }
 
   function syncUrl() {
-    if (!state.dates.length) return;
-    const encoded = encodeShareData();
-    const url = `${window.location.pathname}?d=${encoded}`;
+    if (!state.roomId) return;
+    const url = `${window.location.pathname}?id=${state.roomId}`;
     window.history.replaceState(null, '', url);
   }
 
@@ -354,7 +445,7 @@
 
   function updateVoteEditUI(currentName) {
     const exists = Boolean(
-      currentName && state.participants.some((p) => p.name === currentName)
+      currentName && state.participants.some((p) => p.name === currentName),
     );
     el.btnDeleteMyVote.classList.toggle('hidden', !exists);
     el.btnSubmitVote.textContent = exists
@@ -370,11 +461,13 @@
     }
     el.existingNamesRow.classList.remove('hidden');
     const current = el.participantName.value.trim();
-    el.existingNamesRow.innerHTML = '<span class="existing-names-label">수정할 이름:</span>';
+    el.existingNamesRow.innerHTML =
+      '<span class="existing-names-label">수정할 이름:</span>';
     state.participants.forEach((p) => {
       const chip = document.createElement('button');
       chip.type = 'button';
-      chip.className = 'existing-name-chip' + (p.name === current ? ' active' : '');
+      chip.className =
+        'existing-name-chip' + (p.name === current ? ' active' : '');
       chip.textContent = p.name;
       chip.addEventListener('click', () => {
         loadParticipantIntoDraft(p.name);
@@ -785,7 +878,8 @@
 
     el.participantBadges.innerHTML = '';
     if (count === 0) {
-      el.participantBadges.innerHTML = '<span class="sheet-empty">아직 참여한 사람이 없어요.</span>';
+      el.participantBadges.innerHTML =
+        '<span class="sheet-empty">아직 참여한 사람이 없어요.</span>';
     } else {
       state.participants.forEach((p) => {
         const badge = document.createElement('button');
@@ -822,7 +916,8 @@
     // TOP 2 카드
     el.topCards.innerHTML = '';
     if (tops.length === 0) {
-      el.topCards.innerHTML = '<div class="empty-top">첫 일정을 등록하면 황금 시간대를 자동으로 찾아드려요!</div>';
+      el.topCards.innerHTML =
+        '<div class="empty-top">첫 일정을 등록하면 황금 시간대를 자동으로 찾아드려요!</div>';
     } else {
       tops.forEach((blk, idx) => {
         const card = document.createElement('div');
@@ -911,7 +1006,10 @@
         const style = heatColorStyle(slot.score, maxScore, slot.no.length);
         cell.style.backgroundColor = style.bg;
         cell.style.color = style.color;
-        cell.textContent = state.participants.length > 0 ? `${slot.ok.length}/${state.participants.length}` : '-';
+        cell.textContent =
+          state.participants.length > 0
+            ? `${slot.ok.length}/${state.participants.length}`
+            : '-';
         cell.addEventListener('click', () => openDetailSheet(slot));
         grid.appendChild(cell);
       });
@@ -925,7 +1023,9 @@
 
     const renderGroup = (label, cls, names) => {
       const pills = names.length
-        ? names.map((n) => `<span class="sheet-name-pill ${cls}">${n}</span>`).join('')
+        ? names
+            .map((n) => `<span class="sheet-name-pill ${cls}">${n}</span>`)
+            .join('')
         : '<span class="sheet-empty">없음</span>';
       return `
         <div class="sheet-group">
@@ -1000,7 +1100,9 @@
   el.targetGroup.addEventListener('click', (e) => {
     const btn = e.target.closest('.chip');
     if (!btn) return;
-    el.targetGroup.querySelectorAll('.chip').forEach((c) => c.classList.remove('active'));
+    el.targetGroup
+      .querySelectorAll('.chip')
+      .forEach((c) => c.classList.remove('active'));
     btn.classList.add('active');
     state.target = Number(btn.dataset.value);
     el.targetHint.textContent = btn.textContent;
@@ -1035,7 +1137,9 @@
   el.deadlineGroup.addEventListener('click', (e) => {
     const btn = e.target.closest('.chip');
     if (!btn) return;
-    el.deadlineGroup.querySelectorAll('.chip').forEach((c) => c.classList.remove('active'));
+    el.deadlineGroup
+      .querySelectorAll('.chip')
+      .forEach((c) => c.classList.remove('active'));
     btn.classList.add('active');
     const mode = btn.dataset.deadline;
     const now = new Date();
@@ -1065,7 +1169,7 @@
     el.memoCount.textContent = String(el.participantMemo.value.length);
   });
 
-  el.btnCreateRoom.addEventListener('click', () => {
+  el.btnCreateRoom.addEventListener('click', async () => {
     const title = el.meetingTitle.value.trim();
     if (!title) {
       showToast('모임 이름을 입력해 주세요');
@@ -1078,12 +1182,15 @@
     }
     state.title = title;
     state.participants = [];
+    el.btnCreateRoom.disabled = true;
+    const saved = await createRoomInDB();
+    el.btnCreateRoom.disabled = false;
+    if (!saved) return;
     trackEvent('room_created', {
       target_count: state.target,
       date_count: state.dates.length,
       has_deadline: Boolean(state.deadline),
     });
-    syncUrl();
     setView('vote');
   });
 
@@ -1096,20 +1203,25 @@
     window.history.replaceState(null, '', window.location.pathname);
     state = {
       view: 'create',
+      roomId: null,
       title: '',
       target: 4,
       dates: [],
       startHour: 10,
       endHour: 22,
+      deadline: null,
+      deadlineLabel: '설정 안 함',
       participants: [],
     };
     el.meetingTitle.value = '';
     el.participantName.value = '';
+    el.participantMemo.value = '';
+    el.memoCount.textContent = '0';
     renderCalendar();
     setView('create');
   });
 
-  el.btnSubmitVote.addEventListener('click', () => {
+  el.btnSubmitVote.addEventListener('click', async () => {
     const name = el.participantName.value.trim();
     if (!name) {
       showToast('이름을 입력해 주세요');
@@ -1118,18 +1230,18 @@
     }
     const slots = serializeDraftSlots();
     const memo = el.participantMemo.value.trim().slice(0, 20);
-    const existingIdx = state.participants.findIndex((p) => p.name === name);
-    const isEdit = existingIdx >= 0;
-    if (isEdit) {
-      state.participants[existingIdx].slots = slots;
-      state.participants[existingIdx].memo = memo;
-      showToast(`${name}님의 일정을 수정했어요!`);
-    } else {
-      state.participants.push({ name, slots, memo });
-      showToast(`${name}님의 일정이 등록되었어요!`);
-    }
+    el.btnSubmitVote.disabled = true;
+    const result = await upsertParticipantInDB(name, slots, memo);
+    el.btnSubmitVote.disabled = false;
+    if (!result.ok) return;
+
+    showToast(
+      result.isEdit
+        ? `${name}님의 일정을 수정했어요!`
+        : `${name}님의 일정이 등록되었어요!`,
+    );
     trackEvent('schedule_submitted', {
-      is_edit: isEdit,
+      is_edit: result.isEdit,
       has_memo: Boolean(memo),
       participant_count: state.participants.length,
     });
@@ -1147,11 +1259,14 @@
     renderExistingNameChips();
   });
 
-  el.btnDeleteMyVote.addEventListener('click', () => {
+  el.btnDeleteMyVote.addEventListener('click', async () => {
     const name = el.participantName.value.trim();
-    const idx = state.participants.findIndex((p) => p.name === name);
-    if (idx < 0) return;
-    state.participants.splice(idx, 1);
+    if (!state.participants.some((p) => p.name === name)) return;
+    el.btnDeleteMyVote.disabled = true;
+    const ok = await deleteParticipantInDB(name);
+    el.btnDeleteMyVote.disabled = false;
+    if (!ok) return;
+
     if (getSavedMyName() === name) saveMyName(null);
     syncUrl();
     showToast(`${name}님의 응답을 삭제했어요`);
@@ -1164,15 +1279,15 @@
 
   el.btnShareLink.addEventListener('click', copyShareText);
 
-  // 초기 진입: URL 파라미터 복원 확인
-  function init() {
+  // 초기 진입: URL ?id=방코드로 Supabase DB에서 복원
+  async function init() {
     initTimeSelects();
     renderCalendar();
 
     const params = new URLSearchParams(window.location.search);
-    const dataToken = params.get('d');
-    if (dataToken) {
-      const restored = decodeShareData(dataToken);
+    const roomId = params.get('id');
+    if (roomId) {
+      const restored = await loadRoomFromDB(roomId);
       if (restored) {
         state = { ...state, ...restored };
         updateOgTitle();
@@ -1180,6 +1295,7 @@
         showToast('공유된 모임 일정을 불러왔어요');
         return;
       }
+      showToast('존재하지 않는 모임 링크예요');
     }
     setView('create');
   }
