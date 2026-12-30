@@ -40,7 +40,7 @@
   }
 
   // Supabase 설정
-  const SUPABASE_URL = 'https://supabase.co';
+  const SUPABASE_URL = 'https://vikiofysiwszunpymzgi.supabase.co';
   const SUPABASE_ANON_KEY = 'sb_publishable_2HHYBHY3FdYo64gy1diR9A_N5YFk5ry';
   const supabaseClient =
     window.supabase && SUPABASE_URL.startsWith('https://')
