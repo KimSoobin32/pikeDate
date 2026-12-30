@@ -39,12 +39,11 @@
     }
   }
 
-  // Supabase 설정 (gitignored 된 config.js에서 로드)
-  const APP_CONFIG = window.APP_CONFIG || {};
-  const SUPABASE_URL = APP_CONFIG.SUPABASE_URL || '';
-  const SUPABASE_ANON_KEY = APP_CONFIG.SUPABASE_ANON_KEY || '';
+  // Supabase 설정
+  const SUPABASE_URL = 'https://supabase.co';
+  const SUPABASE_ANON_KEY = 'sb_publishable_2HHYBHY3FdYo64gy1diR9A_N5YFk5ry';
   const supabaseClient =
-    window.supabase && SUPABASE_URL.startsWith('https://') && !SUPABASE_URL.includes('YOUR_PROJECT_ID')
+    window.supabase && SUPABASE_URL.startsWith('https://')
       ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
       : null;
 
